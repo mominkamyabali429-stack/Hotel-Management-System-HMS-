@@ -2,14 +2,49 @@ import React, { createContext, useContext, useEffect, useMemo, useState } from '
 import { createInitialHmsState } from '../data/seed'
 import { canPerformAction, maskIdProof } from '../lib/permissions'
 import type {
-  AcType, BillingType, Booking, BookingSource, BookingStatus, BookingType,
-  CompanyProfile, CustomerProfile, ExpenseCategory, ExpenseRecord, FolioCharge,
-  HmsState, HotelConfig, HousekeepingStatus, IdProofType, IncomeCategory,
-  Invoice, KotOrder, KotOrderItem, KotStatus, MaintenanceStatus, MenuItem,
+  AcType, AdditionalGuest, BillingType, Booking, BookingSource, BookingStatus, BookingType,
+  CheckoutPolicyMode, CompanyProfile, CustomerProfile, ExpenseCategory, ExpenseRecord,
+  FinancialYearRecord, FolioCharge, HmsState, HotelConfig, HousekeepingStatus, IdProofType,
+  IncomeCategory, Invoice, KotOrder, KotOrderItem, KotStatus, MaintenanceStatus, MenuItem,
   OrderType, PaymentMethod, PermissionAction, RoleDefinition, Room, RoomCategory, UserAccount,
 } from '../types/pms'
 
-const STORAGE_KEY = 'hms_enterprise_v2'
+const STORAGE_KEY = 'hms_enterprise_v4'
+
+export function validateIdDocument(idType: IdProofType, idNumber: string): string | null {
+  const clean = idNumber.replace(/\s+/g, '').toUpperCase()
+  if (!clean) return 'ID Proof Number is required.'
+  if (idType === 'Aadhaar Card' || idType === 'Aadhaar') {
+    if (!/^\d{12}$/.test(clean)) return 'Aadhaar Card number must be exactly 12 digits.'
+  } else if (idType === 'Passport') {
+    if (!/^[A-Z0-9]{6,10}$/.test(clean)) return 'Passport number must be 6–10 alphanumeric characters.'
+  } else if (idType === 'Driving Licence') {
+    if (clean.length < 8) return 'Driving Licence number must be at least 8 characters.'
+  } else if (idType === 'Voter ID') {
+    if (clean.length < 8) return 'Voter ID number must be at least 8 characters.'
+  } else if (clean.length < 5) {
+    return 'Government ID number must be at least 5 characters.'
+  }
+  return null
+}
+
+export function validateGstin(gstin: string): string | null {
+  const clean = gstin.trim().toUpperCase()
+  if (!clean) return null
+  if (!/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(clean)) {
+    return 'GSTIN must be a valid 15-character format (e.g. 27AABCM4521K1Z8).'
+  }
+  return null
+}
+
+export interface CheckoutAssessment {
+  policy: CheckoutPolicyMode
+  expectedDateTime: string
+  remainingLabel: string
+  overdueMinutes: number
+  suggestedLateFee: number
+  suggestedExtraDayFee: number
+}
 
 export interface ToastMsg {
   id: string
@@ -18,8 +53,26 @@ export interface ToastMsg {
   detail?: string
 }
 
+export interface ConfirmRequest {
+  title: string
+  message: string
+  details?: { label: string; value: string }[]
+  confirmLabel?: string
+  cancelLabel?: string
+  tone?: 'brand' | 'warn' | 'err'
+  onConfirm: () => void
+}
+
+export interface ResultPopup {
+  title: string
+  message: string
+  details?: { label: string; value: string }[]
+  tone?: 'ok' | 'info' | 'warn'
+}
+
 export interface BookingFinancials {
   roomRent: number
+  extraPersonTotal: number
   canteenTotal: number
   extraCharges: number
   discounts: number
@@ -29,6 +82,7 @@ export interface BookingFinancials {
   advancePaid: number
   otherPayments: number
   totalPaid: number
+  excessAdvance: number
   balanceDue: number
   pendingKotsCount: number
 }
@@ -69,16 +123,37 @@ function generateWifiVoucher(initials: string) {
 }
 
 function loadState(): HmsState {
+  const seed = createInitialHmsState()
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (raw) {
       const parsed = JSON.parse(raw) as HmsState
-      if (parsed && parsed.hotel && Array.isArray(parsed.rooms)) return parsed
+      if (parsed && parsed.hotel && Array.isArray(parsed.rooms)) {
+        const migratedRoles = Array.isArray(parsed.roles)
+          ? parsed.roles.map((r) =>
+              r.id === 'role-receptionist'
+                ? { ...r, allowedScreens: r.allowedScreens.filter((s) => s !== 'dashboard') }
+                : r,
+            )
+          : seed.roles
+        return {
+          ...seed,
+          ...parsed,
+          roles: migratedRoles,
+          hotel: {
+            ...seed.hotel,
+            ...parsed.hotel,
+            financialYears: Array.isArray(parsed.hotel.financialYears) && parsed.hotel.financialYears.length > 0
+              ? parsed.hotel.financialYears
+              : seed.hotel.financialYears,
+          },
+        }
+      }
     }
   } catch {
     // ignore
   }
-  return createInitialHmsState()
+  return seed
 }
 
 type PmsContextValue = {
@@ -90,6 +165,12 @@ type PmsContextValue = {
   toasts: ToastMsg[]
   dismissToast: (id: string) => void
   notify: (tone: ToastMsg['tone'], title: string, detail?: string) => void
+  pendingConfirm: ConfirmRequest | null
+  confirmAction: (req: ConfirmRequest) => void
+  closeConfirm: () => void
+  resultPopup: ResultPopup | null
+  showResultPopup: (res: ResultPopup) => void
+  closeResultPopup: () => void
   resetDemoData: () => void
   toggleOfflineMode: () => void
 
@@ -139,6 +220,7 @@ type PmsContextValue = {
 
   // Bookings, Check-in, In-house, Check-out
   getBookingFinancials: (bookingId: string) => BookingFinancials
+  getCheckoutAssessment: (bookingId: string) => CheckoutAssessment
   createBooking: (input: {
     bookingType: BookingType
     customerId: string
@@ -147,6 +229,8 @@ type PmsContextValue = {
     arrivalTime: string
     departureDate: string
     departureTime: string
+    checkoutPolicy?: CheckoutPolicyMode
+    shortStayHours?: number
     adults: number
     children: number
     roomRate: number
@@ -168,32 +252,54 @@ type PmsContextValue = {
     roomNumber: string
     arrivalDate: string
     departureDate: string
+    checkoutPolicy?: CheckoutPolicyMode
+    shortStayHours?: number
+    totalPersons?: number
     adults: number
     children: number
     additionalGuests?: string
+    additionalGuestList?: AdditionalGuest[]
     roomRate: number
     rateOverrideReason?: string
     companyId?: string
     advancePaid: number
     paymentMethod: PaymentMethod
+    paymentReference?: string
     issueWifi: boolean
     remarks?: string
-  }) => { ok: boolean; error?: string }
+  }) => { ok: boolean; error?: string; suggestedRooms?: string[] }
+  updateStayGuests: (bookingId: string, nextTotalPersons: number, nextGuestList: AdditionalGuest[]) => { ok: boolean; error?: string }
   extendStay: (bookingId: string, extraNights: number) => { ok: boolean; error?: string }
   changeRoom: (bookingId: string, newRoomNumber: string) => { ok: boolean; error?: string }
   addFolioCharge: (bookingId: string, charge: Omit<FolioCharge, 'id' | 'bookingId' | 'date'>) => void
+  addServiceEntry: (input: {
+    bookingId: string
+    serviceKind: 'Food' | 'Laundry' | 'Extra Person' | 'Extra Bed' | 'Other'
+    menuItemId?: string
+    qty: number
+    customDescription?: string
+    customAmount?: number
+    notes?: string
+  }) => { ok: boolean; error?: string }
   executeCheckOut: (input: {
     bookingId: string
     billingType: BillingType
     isGstInvoice: boolean
     companyId?: string
     companyName?: string
+    companyAddress?: string
     companyGstin?: string
     poReference?: string
     employeeName?: string
+    discountAmount?: number
+    lateFeeAmount?: number
+    guestShareAmount?: number
+    companyShareAmount?: number
     splits: { method: PaymentMethod; amount: number; reference?: string }[]
     creditApproved?: boolean
+    refundExcessMethod?: PaymentMethod
   }) => { ok: boolean; error?: string; invoice?: Invoice }
+  reprintInvoice: (invoiceId: string) => Invoice | null
 
   // Canteen & KOT
   saveMenuItem: (item: Omit<MenuItem, 'id'> & { id?: string }) => void
@@ -230,6 +336,10 @@ type PmsContextValue = {
   decideExpense: (expenseId: string, status: 'Approved' | 'Rejected') => boolean
   executeDailyClosing: (actualCash: number, discrepancyReason?: string) => { ok: boolean; error?: string }
   reopenBusinessDate: (reason: string) => boolean
+  advanceBusinessDate: () => { ok: boolean; error?: string }
+  createFinancialYear: (label: string, startDate: string, endDate: string) => boolean
+  closeFinancialYear: (fyId: string) => boolean
+  switchFinancialYear: (label: string) => void
 
   // Admin & Notifications
   saveRole: (role: RoleDefinition) => void
@@ -244,6 +354,8 @@ const PmsContext = createContext<PmsContextValue | null>(null)
 export function PmsProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<HmsState>(loadState)
   const [toasts, setToasts] = useState<ToastMsg[]>([])
+  const [pendingConfirm, setPendingConfirm] = useState<ConfirmRequest | null>(null)
+  const [resultPopup, setResultPopup] = useState<ResultPopup | null>(null)
 
   useEffect(() => {
     try {
@@ -260,6 +372,10 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
   }
 
   const dismissToast = (id: string) => setToasts((prev) => prev.filter((t) => t.id !== id))
+  const confirmAction = (req: ConfirmRequest) => setPendingConfirm(req)
+  const closeConfirm = () => setPendingConfirm(null)
+  const showResultPopup = (res: ResultPopup) => setResultPopup(res)
+  const closeResultPopup = () => setResultPopup(null)
 
   const currentUser = useMemo(
     () => state.users.find((u) => u.id === state.currentUserId) ?? null,
@@ -295,14 +411,73 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
     ]
   }
 
+  const getCheckoutAssessment = (bookingId: string): CheckoutAssessment => {
+    const b = state.bookings.find((x) => x.id === bookingId)
+    if (!b) {
+      return {
+        policy: state.hotel.checkoutPolicyMode,
+        expectedDateTime: `${state.hotel.businessDate} ${state.hotel.checkOutTime}`,
+        remainingLabel: '—',
+        overdueMinutes: 0,
+        suggestedLateFee: 0,
+        suggestedExtraDayFee: 0,
+      }
+    }
+    const policy = b.checkoutPolicy ?? state.hotel.checkoutPolicyMode
+    const expectedTime =
+      policy === '24-Hour Rolling'
+        ? b.departureTime || b.arrivalTime
+        : b.departureTime || state.hotel.checkOutTime
+    const expectedDateTime = `${b.departureDate} ${expectedTime}`
+    const nowMs = new Date(`${state.hotel.businessDate}T${state.hotel.currentBusinessTime || '12:00'}:00`).getTime()
+    const expMs = new Date(`${b.departureDate}T${expectedTime}:00`).getTime()
+    const diffMins = Math.round((expMs - nowMs) / 60000)
+
+    let remainingLabel = 'Due now'
+    let overdueMinutes = 0
+    if (diffMins >= 60) {
+      const days = Math.floor(diffMins / 1440)
+      const hrs = Math.floor((diffMins % 1440) / 60)
+      remainingLabel = days > 0 ? `${days}d ${hrs}h left` : `${hrs}h ${diffMins % 60}m left`
+    } else if (diffMins > 0) {
+      remainingLabel = `${diffMins}m left`
+    } else {
+      const pastMins = Math.abs(diffMins)
+      const hrs = Math.floor(pastMins / 60)
+      const mins = pastMins % 60
+      if (pastMins > state.hotel.gracePeriodMinutes) {
+        overdueMinutes = pastMins - state.hotel.gracePeriodMinutes
+        remainingLabel = hrs > 0 ? `Overdue ${hrs}h ${mins}m` : `Overdue ${mins}m`
+      } else {
+        remainingLabel = `Grace (${state.hotel.gracePeriodMinutes - pastMins}m left)`
+      }
+    }
+
+    const billableLateHours = overdueMinutes > 0 ? Math.ceil(overdueMinutes / 60) : 0
+    const suggestedLateFee =
+      billableLateHours >= state.hotel.lateCheckoutHalfDayThresholdHours
+        ? Math.round(b.roomRate * 0.5)
+        : billableLateHours * state.hotel.lateCheckoutHourlyFee
+
+    return {
+      policy,
+      expectedDateTime,
+      remainingLabel,
+      overdueMinutes,
+      suggestedLateFee,
+      suggestedExtraDayFee: overdueMinutes > 0 ? b.roomRate : 0,
+    }
+  }
+
   const getBookingFinancials = (bookingId: string): BookingFinancials => {
     const booking = state.bookings.find((b) => b.id === bookingId)
     const charges = state.folioCharges.filter((c) => c.bookingId === bookingId)
     const roomRent = charges.filter((c) => c.type === 'Room').reduce((s, c) => s + c.amount, 0)
+    const extraPersonTotal = charges.filter((c) => c.type === 'Extra Person').reduce((s, c) => s + c.amount, 0)
     const canteenTotal = charges.filter((c) => c.type === 'Canteen').reduce((s, c) => s + c.amount, 0)
-    const extraCharges = charges.filter((c) => !['Room', 'Canteen', 'Discount'].includes(c.type)).reduce((s, c) => s + c.amount, 0)
+    const extraCharges = charges.filter((c) => !['Room', 'Canteen', 'Discount', 'Extra Person'].includes(c.type)).reduce((s, c) => s + c.amount, 0)
     const discounts = Math.abs(charges.filter((c) => c.type === 'Discount').reduce((s, c) => s + c.amount, 0))
-    const taxableAmount = Math.max(0, roomRent + canteenTotal + extraCharges - discounts)
+    const taxableAmount = Math.max(0, roomRent + extraPersonTotal + canteenTotal + extraCharges - discounts)
     const taxAmount = Math.round(
       charges.reduce((s, c) => s + (c.amount > 0 ? c.amount * (c.taxPct / 100) : 0), 0),
     )
@@ -311,12 +486,14 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
     const advancePaid = bookingPayments.filter((p) => p.isAdvance).reduce((s, p) => s + p.amount, 0) || (booking?.advancePaid ?? 0)
     const otherPayments = bookingPayments.filter((p) => !p.isAdvance).reduce((s, p) => s + p.amount, 0)
     const totalPaid = advancePaid + otherPayments
+    const excessAdvance = Math.max(0, totalPaid - grossTotal)
     const balanceDue = Math.max(0, grossTotal - totalPaid)
     const pendingKotsCount = state.kotOrders.filter(
       (k) => k.bookingId === bookingId && !['Delivered', 'Cancelled'].includes(k.status),
     ).length
     return {
       roomRent,
+      extraPersonTotal,
       canteenTotal,
       extraCharges,
       discounts,
@@ -326,6 +503,7 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
       advancePaid,
       otherPayments,
       totalPaid,
+      excessAdvance,
       balanceDue,
       pendingKotsCount,
     }
@@ -791,6 +969,8 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
       arrivalTime: input.arrivalTime,
       departureDate: input.departureDate,
       departureTime: input.departureTime,
+      checkoutPolicy: input.checkoutPolicy ?? state.hotel.checkoutPolicyMode,
+      shortStayHours: input.shortStayHours,
       nights,
       adults: input.adults,
       children: input.children,
@@ -862,11 +1042,55 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
     if (!input.idVerified) return { ok: false, error: 'Identity verification must be confirmed (Step 3).' }
 
     const cat = state.categories.find((c) => c.id === room.categoryId)
-    const nights = Math.max(1, Math.round((new Date(input.departureDate).getTime() - new Date(input.arrivalDate).getTime()) / 86400000))
+    const totalPersons = Math.max(1, input.totalPersons ?? (input.adults + input.children))
+    const maxCap = cat?.maxPermittedCapacity ?? Math.max(2, room.capacity)
+    if (totalPersons > maxCap) {
+      const altRooms = state.rooms
+        .filter((rm) => {
+          const rmCat = state.categories.find((c) => c.id === rm.categoryId)
+          return (
+            rm.number !== room.number &&
+            rm.occupancyStatus === 'Available' &&
+            rm.maintenanceStatus === 'Operational' &&
+            (rm.housekeepingStatus === 'Ready' || rm.housekeepingStatus === 'Clean') &&
+            (rmCat?.maxPermittedCapacity ?? rm.capacity) >= totalPersons
+          )
+        })
+        .map((rm) => rm.number)
+      return {
+        ok: false,
+        suggestedRooms: altRooms,
+        error: `Room ${room.number} (${cat?.name}) permits max ${maxCap} person(s), cannot check in ${totalPersons}. ${altRooms.length ? `Available rooms for ${totalPersons}: ${altRooms.slice(0, 4).join(', ')}.` : 'Allocate an additional room.'}`,
+      }
+    }
+
+    const includedCap = cat?.includedCapacity ?? 2
+    const extraPersons = Math.max(0, totalPersons - includedCap)
+    const extraPersonRate = cat?.extraPersonCharge ?? 0
+    const policy = input.checkoutPolicy ?? cat?.checkoutPolicy ?? state.hotel.checkoutPolicyMode
+    const arrTime = nowStamp()
+    const isHourly = policy === 'Hourly Short-Stay'
+    const shortHrs = Math.max(2, input.shortStayHours ?? 4)
+    let depDate = input.departureDate
+    let depTime = state.hotel.checkOutTime
+    if (policy === '24-Hour Rolling') {
+      depTime = arrTime
+    } else if (isHourly) {
+      const baseMs = new Date(`${input.arrivalDate}T${arrTime}:00`).getTime() + shortHrs * 3600000
+      const endDt = new Date(baseMs)
+      depDate = input.arrivalDate
+      depTime = `${String(endDt.getHours()).padStart(2, '0')}:${String(endDt.getMinutes()).padStart(2, '0')}`
+    }
+    const nights = isHourly ? 1 : Math.max(1, Math.round((new Date(depDate).getTime() - new Date(input.arrivalDate).getTime()) / 86400000))
+    const extraPersonChargeTotal = extraPersons * extraPersonRate * nights
     const bookingId = input.existingBookingId ?? uid('BKG')
     const bookingNum = input.existingBookingId
       ? state.bookings.find((b) => b.id === input.existingBookingId)?.bookingNumber ?? bookingId
       : `BKG-26-${Math.floor(4200 + Math.random() * 5700)}`
+
+    const coGuestSummary = input.additionalGuestList && input.additionalGuestList.length > 0
+      ? input.additionalGuestList.filter((g) => !g.removedAt).map((g) => g.name).join(', ')
+      : input.additionalGuests
 
     const updatedBooking: Booking = {
       id: bookingId,
@@ -878,10 +1102,17 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
       roomCategoryId: room.categoryId,
       roomNumber: room.number,
       arrivalDate: input.arrivalDate,
-      arrivalTime: nowStamp(),
-      departureDate: input.departureDate,
-      departureTime: state.hotel.checkOutTime,
+      arrivalTime: arrTime,
+      departureDate: depDate,
+      departureTime: depTime,
+      checkoutPolicy: policy,
+      shortStayHours: isHourly ? shortHrs : undefined,
       nights,
+      totalPersons,
+      extraPersons,
+      extraPersonRate,
+      extraPersonChargeTotal,
+      additionalGuestList: input.additionalGuestList,
       adults: input.adults,
       children: input.children,
       roomRate: input.roomRate,
@@ -908,15 +1139,19 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
       roomCategoryName: cat?.name ?? 'Standard',
       roomNumber: room.number,
       roomRate: input.roomRate,
+      totalPersons,
+      extraPersons,
+      extraPersonChargeTotal,
       adults: input.adults,
       children: input.children,
-      additionalGuests: input.additionalGuests,
-      checkInDateTime: `${input.arrivalDate} ${nowStamp()}`,
-      expectedCheckOutDateTime: `${input.departureDate} ${state.hotel.checkOutTime}`,
+      additionalGuests: coGuestSummary,
+      additionalGuestList: input.additionalGuestList,
+      checkInDateTime: `${input.arrivalDate} ${arrTime}`,
+      expectedCheckOutDateTime: `${depDate} ${depTime}`,
       advanceAmount: input.advancePaid,
       paymentMethod: input.paymentMethod,
-      companyName: company?.name,
-      gstin: company?.gstin,
+      companyName: company?.name ?? cust.companyName,
+      gstin: company?.gstin ?? cust.gstin,
       wifiCode,
       remarks: input.remarks,
       bookingId,
@@ -927,10 +1162,26 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
       bookingId,
       date: input.arrivalDate,
       type: 'Room',
-      description: `Room ${room.number} (${cat?.name ?? 'Room'}) · ${nights} night(s)`,
+      description: isHourly
+        ? `Room ${room.number} (${cat?.name ?? 'Room'}) · ${shortHrs}h Short Stay`
+        : `Room ${room.number} (${cat?.name ?? 'Room'}) · ${nights} night(s)`,
       amount: input.roomRate * nights,
       taxPct: cat?.taxPct ?? state.hotel.gstRoomStdPct,
+      sourceRef: `ROOM-INITIAL-${bookingId}`,
     }
+
+    const extraPersonFolioCharge: FolioCharge | null = extraPersonChargeTotal > 0
+      ? {
+          id: uid('FC'),
+          bookingId,
+          date: input.arrivalDate,
+          type: 'Extra Person',
+          description: `Extra Person(s): ${extraPersons} × ₹${extraPersonRate} × ${nights} period(s)`,
+          amount: extraPersonChargeTotal,
+          taxPct: cat?.taxPct ?? state.hotel.gstRoomStdPct,
+          sourceRef: `EXTRA-PERSONS-INITIAL-${bookingId}`,
+        }
+      : null
 
     const newWifi = wifiCode
       ? {
@@ -958,7 +1209,7 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
           roomNumber: room.number,
           amount: input.advancePaid,
           method: input.paymentMethod,
-          txReference: uid('CHK'),
+          txReference: input.paymentReference || uid('CHK'),
           isAdvance: true,
           verifiedOnline: input.paymentMethod !== 'Cash',
           status: 'Completed' as const,
@@ -979,7 +1230,11 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
             : r,
         ),
         registerEntries: [newRegEntry, ...prev.registerEntries],
-        folioCharges: [...prev.folioCharges, roomCharge],
+        folioCharges: [
+          ...prev.folioCharges,
+          roomCharge,
+          ...(extraPersonFolioCharge ? [extraPersonFolioCharge] : []),
+        ],
         wifiCredentials: newWifi ? [newWifi, ...prev.wifiCredentials] : prev.wifiCredentials,
         payments: newAdvPay ? [newAdvPay, ...prev.payments] : prev.payments,
         auditLogs: pushAudit(prev, 'GUEST_CHECKIN', 'Check-in', bookingNum, `Checked in ${cust.name} into Room ${room.number}${wifiCode ? ` · Wi-Fi ${wifiCode}` : ''}`),
@@ -1048,16 +1303,177 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
     notify('ok', 'Charge added to guest folio')
   }
 
+  const updateStayGuests: PmsContextValue['updateStayGuests'] = (bookingId, nextTotalPersons, nextGuestList) => {
+    if (currentRole && !canPerformAction(currentRole, 'add') && !canPerformAction(currentRole, 'edit')) {
+      return { ok: false, error: 'Unauthorized: role cannot update guest occupancy.' }
+    }
+    const b = state.bookings.find((x) => x.id === bookingId && x.status === 'Checked-in')
+    if (!b) return { ok: false, error: 'Active checked-in stay not found.' }
+    const cat = state.categories.find((c) => c.id === b.roomCategoryId)
+    const maxCap = cat?.maxPermittedCapacity ?? 4
+    if (nextTotalPersons < 1 || nextTotalPersons > maxCap) {
+      return { ok: false, error: `Room ${b.roomNumber} (${cat?.name}) permits 1–${maxCap} persons.` }
+    }
+    const incCap = cat?.includedCapacity ?? 2
+    const nextExtra = Math.max(0, nextTotalPersons - incCap)
+    const rate = b.extraPersonRate ?? cat?.extraPersonCharge ?? 0
+    const prevExtra = b.extraPersons ?? 0
+    const diffExtra = nextExtra - prevExtra
+    const extraChargeDelta = diffExtra > 0 ? diffExtra * rate * b.nights : 0
+    const activeNames = nextGuestList.filter((g) => !g.removedAt).map((g) => g.name).join(', ')
+
+    setState((prev) => ({
+      ...prev,
+      bookings: prev.bookings.map((x) =>
+        x.id === bookingId
+          ? {
+              ...x,
+              totalPersons: nextTotalPersons,
+              extraPersons: nextExtra,
+              extraPersonRate: rate,
+              extraPersonChargeTotal: (x.extraPersonChargeTotal ?? 0) + extraChargeDelta,
+              additionalGuestList: nextGuestList,
+              adults: Math.max(1, nextTotalPersons - x.children),
+            }
+          : x,
+      ),
+      registerEntries: prev.registerEntries.map((re) =>
+        re.bookingId === bookingId
+          ? {
+              ...re,
+              totalPersons: nextTotalPersons,
+              extraPersons: nextExtra,
+              additionalGuests: activeNames,
+              additionalGuestList: nextGuestList,
+            }
+          : re,
+      ),
+      folioCharges:
+        extraChargeDelta > 0
+          ? [
+              ...prev.folioCharges,
+              {
+                id: uid('FC'),
+                bookingId,
+                date: prev.hotel.businessDate,
+                type: 'Extra Person',
+                description: `Mid-stay extra guest (+${diffExtra} × ₹${rate} × ${b.nights}n)`,
+                amount: extraChargeDelta,
+                taxPct: cat?.taxPct ?? prev.hotel.gstRoomStdPct,
+                sourceRef: `MIDSTAY-GUEST-${bookingId}-${Date.now().toString().slice(-5)}`,
+              },
+            ]
+          : prev.folioCharges,
+      auditLogs: pushAudit(prev, 'STAY_GUESTS_UPDATED', 'In-house', `Room ${b.roomNumber}`, `Total persons ${b.totalPersons ?? 1} → ${nextTotalPersons}; extra charge ₹${extraChargeDelta}`),
+    }))
+    notify('ok', `Updated Room ${b.roomNumber} guest occupancy (${nextTotalPersons} persons)`)
+    return { ok: true }
+  }
+
+  const addServiceEntry: PmsContextValue['addServiceEntry'] = (input) => {
+    if (state.hotel.dayClosed) return { ok: false, error: 'Current business date is locked. Reopen or advance business date first.' }
+    if (currentRole && !canPerformAction(currentRole, 'add')) {
+      return { ok: false, error: 'Your role is not authorized to add service entries.' }
+    }
+    const booking = state.bookings.find((b) => b.id === input.bookingId && b.status === 'Checked-in')
+    if (!booking) return { ok: false, error: 'Service entry requires an active checked-in stay.' }
+    const qty = Math.max(1, input.qty)
+
+    if (input.serviceKind === 'Food' && input.menuItemId) {
+      const item = state.menu.find((m) => m.id === input.menuItemId)
+      if (!item || !item.available) return { ok: false, error: 'Selected menu item is unavailable.' }
+      return createKotOrder({
+        orderType: 'Room Service',
+        roomNumber: booking.roomNumber,
+        counterRef: `Room ${booking.roomNumber}`,
+        notes: input.notes,
+        items: [{ menuItemId: item.id, name: item.name, qty, unitPrice: item.price, taxPct: item.taxPct }],
+      })
+    }
+
+    const unitAmt = Math.max(0, input.customAmount ?? 0)
+    const totalAmt = unitAmt * qty
+    if (totalAmt <= 0) return { ok: false, error: 'Service charge must be greater than ₹0.' }
+    const desc = input.customDescription?.trim() || `${input.serviceKind} Service (x${qty})`
+    const srcRef = `SVC-${booking.id}-${input.serviceKind}-${Date.now().toString().slice(-6)}`
+    const incCategory: IncomeCategory =
+      input.serviceKind === 'Laundry'
+        ? 'Laundry Charges'
+        : input.serviceKind === 'Extra Person'
+          ? 'Extra Person Charges'
+          : input.serviceKind === 'Extra Bed'
+            ? 'Extra Bed Charges'
+            : 'Other Income'
+
+    setState((prev) => ({
+      ...prev,
+      folioCharges: [
+        ...prev.folioCharges,
+        {
+          id: uid('FC'),
+          bookingId: booking.id,
+          date: prev.hotel.businessDate,
+          type: input.serviceKind === 'Food' ? 'Canteen' : input.serviceKind,
+          description: desc,
+          amount: totalAmt,
+          taxPct: prev.hotel.gstRoomStdPct,
+          sourceRef: srcRef,
+        },
+      ],
+      incomes: [
+        {
+          id: uid('INC'),
+          category: incCategory,
+          date: prev.hotel.businessDate,
+          amount: totalAmt,
+          paymentMethod: 'Credit / Pay Later',
+          referenceNumber: srcRef,
+          description: `Room ${booking.roomNumber} · ${desc}`,
+          recordedBy: currentUser?.name ?? 'Reception',
+          isAutomatic: true,
+          sourceRef: srcRef,
+        },
+        ...prev.incomes,
+      ],
+      auditLogs: pushAudit(prev, 'SERVICE_POSTED', 'Front Office', `Room ${booking.roomNumber}`, `Posted ${desc} (₹${totalAmt}) to folio`),
+    }))
+    notify('ok', `Posted ${desc} to Room ${booking.roomNumber}`, `₹${totalAmt} added cleanly (single posting)`)
+    return { ok: true }
+  }
+
   const executeCheckOut: PmsContextValue['executeCheckOut'] = (input) => {
     if (state.offlineMode) return { ok: false, error: 'Offline mode: checkout and invoice finalization require online sync.' }
     const b = state.bookings.find((x) => x.id === input.bookingId)
     if (!b) return { ok: false, error: 'Active booking not found.' }
+    if (b.status === 'Completed') return { ok: false, error: `Booking ${b.bookingNumber} is already checked out (duplicate checkout blocked).` }
     const fin = getBookingFinancials(b.id)
     if (fin.pendingKotsCount > 0) {
       return { ok: false, error: `${fin.pendingKotsCount} kitchen KOT order(s) are still pending/preparing for Room ${b.roomNumber}. Deliver or cancel before checkout.` }
     }
     const splitSum = input.splits.reduce((s, x) => s + x.amount, 0)
-    const remaining = Math.max(0, fin.balanceDue - splitSum)
+    const lateFee = Math.max(0, input.lateFeeAmount ?? 0)
+    const extraDisc = Math.max(0, input.discountAmount ?? 0)
+    const isRoomOnly = input.billingType === 'Room Bill'
+    const isCanteenOnly = input.billingType === 'Canteen Bill'
+    const lateTax = lateFee > 0 && input.isGstInvoice ? Math.round(lateFee * (b.taxPct / 100)) : 0
+    const baseTaxable = isRoomOnly
+      ? Math.max(0, fin.roomRent + fin.extraPersonTotal + fin.extraCharges - fin.discounts - extraDisc)
+      : isCanteenOnly
+        ? fin.canteenTotal
+        : Math.max(0, fin.taxableAmount + lateFee - extraDisc)
+    const effectiveTaxable = isRoomOnly ? baseTaxable + lateFee : baseTaxable
+    const effectiveTax = !input.isGstInvoice
+      ? 0
+      : isRoomOnly
+        ? Math.round((fin.roomRent + fin.extraPersonTotal + fin.extraCharges + lateFee) * (b.taxPct / 100))
+        : isCanteenOnly
+          ? Math.round(fin.canteenTotal * (state.hotel.gstCanteenPct / 100))
+          : Math.max(0, fin.taxAmount + lateTax - Math.round(extraDisc * (b.taxPct / 100)))
+    const effectiveGross = effectiveTaxable + effectiveTax
+    const appliedPriorPaid = Math.min(fin.totalPaid, effectiveGross)
+    const excessAdvance = Math.max(0, fin.totalPaid - effectiveGross)
+    const effectiveBalanceDue = Math.max(0, effectiveGross - appliedPriorPaid)
+    const remaining = Math.max(0, effectiveBalanceDue - splitSum)
     if (remaining > 0 && !input.creditApproved) {
       return { ok: false, error: `Remaining balance of ₹${remaining} must be collected or approved as Credit Checkout.` }
     }
@@ -1068,56 +1484,132 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
     const invNum = `${state.hotel.invoicePrefix}-${String(state.hotel.nextInvoiceSeq).padStart(4, '0')}`
     const comp = input.companyId ? state.companies.find((c) => c.id === input.companyId) : undefined
     const cust = state.customers.find((c) => c.id === b.customerId)
+    const cat = state.categories.find((c) => c.id === b.roomCategoryId)
     const resolvedCompanyName = comp?.name || input.companyName?.trim() || cust?.companyName || undefined
+    const resolvedCompanyAddr = comp?.address || input.companyAddress?.trim() || undefined
     const resolvedCompanyGstin = comp?.gstin || input.companyGstin?.trim() || cust?.gstin || undefined
+    const roomKots = state.kotOrders.filter((k) => k.bookingId === b.id && k.status !== 'Cancelled')
+    const itemizedCanteen = isRoomOnly
+      ? []
+      : roomKots.flatMap((k) =>
+          k.items.filter((it) => !it.cancelled && !it.complimentary).map((it) => ({ name: it.name, qty: it.qty, amount: it.qty * it.unitPrice })),
+        )
+    const payMethodsUsed = Array.from(new Set(input.splits.filter((s) => s.amount > 0).map((s) => s.method)))
+    const checkOutStamp = `${state.hotel.businessDate} ${nowStamp()}`
+
     const invoice: Invoice = {
       id: uid('INV'),
       invoiceNumber: invNum,
       bookingId: b.id,
       billingType: input.billingType,
       isGstInvoice: input.isGstInvoice,
+      regNumber: cust?.regNumber,
       customerName: b.customerName,
       customerMobile: b.customerMobile,
+      customerAddress: cust ? [cust.address, cust.city, cust.state].filter(Boolean).join(', ') : undefined,
       roomNumber: b.roomNumber,
+      roomCategoryName: cat?.name,
+      checkInDateTime: `${b.arrivalDate} ${b.arrivalTime}`,
+      checkOutDateTime: checkOutStamp,
+      totalPersons: b.totalPersons ?? (b.adults + b.children),
+      extraPersons: b.extraPersons ?? 0,
+      extraPersonTotal: isCanteenOnly ? 0 : fin.extraPersonTotal,
       companyId: comp?.id,
       companyName: resolvedCompanyName,
+      companyAddress: resolvedCompanyAddr,
       companyGstin: resolvedCompanyGstin,
       poReference: input.poReference,
       employeeName: input.employeeName,
-      roomRentTotal: fin.roomRent,
+      roomRentTotal: isCanteenOnly ? 0 : fin.roomRent,
       nights: b.nights,
-      extraChargesTotal: fin.extraCharges,
-      canteenTotal: fin.canteenTotal,
-      discountTotal: fin.discounts,
-      taxableAmount: fin.taxableAmount,
-      taxAmount: input.isGstInvoice ? fin.taxAmount : 0,
-      totalAmount: input.isGstInvoice ? fin.grossTotal : fin.taxableAmount,
+      extraChargesTotal: (isCanteenOnly ? 0 : fin.extraCharges) + lateFee,
+      canteenTotal: isRoomOnly ? 0 : fin.canteenTotal,
+      itemizedCanteen,
+      discountTotal: isCanteenOnly ? 0 : fin.discounts + extraDisc,
+      taxableAmount: effectiveTaxable,
+      taxAmount: effectiveTax,
+      totalAmount: effectiveGross,
       advanceApplied: fin.advancePaid,
       paymentsApplied: fin.otherPayments + splitSum,
+      paymentMethodSummary: payMethodsUsed.length ? payMethodsUsed.join(' + ') : b.paymentMethod,
+      guestShareAmount: input.guestShareAmount,
+      companyShareAmount: input.companyShareAmount,
       balanceDue: remaining,
       status: remaining > 0 ? 'Credit Approved' : 'Finalized',
-      creditNotes: [],
-      createdAt: `${state.hotel.businessDate} ${nowStamp()}`,
+      creditNotes: excessAdvance > 0
+        ? [{ id: uid('CN'), amount: excessAdvance, reason: `Excess advance refunded (${input.refundExcessMethod ?? 'UPI'})`, createdAt: checkOutStamp }]
+        : [],
+      reprintCount: 0,
+      reprintHistory: [],
+      createdAt: checkOutStamp,
     }
 
-    const newPayments = input.splits
-      .filter((s) => s.amount > 0)
-      .map((s) => ({
-        id: uid('PAY'),
-        txNumber: `TXN-${Math.floor(88500 + Math.random() * 9000)}`,
-        bookingId: b.id,
-        invoiceId: invoice.id,
-        customerName: b.customerName,
-        roomNumber: b.roomNumber,
-        amount: s.amount,
-        method: s.method,
-        txReference: s.reference || uid(s.method.slice(0, 3).toUpperCase()),
-        isAdvance: false,
-        verifiedOnline: s.method !== 'Cash',
-        status: 'Completed' as const,
-        receivedBy: currentUser?.name ?? 'Reception',
-        createdAt: `${state.hotel.businessDate} ${nowStamp()}`,
-      }))
+    const lateChargeRow: FolioCharge | null = lateFee > 0
+      ? {
+          id: uid('FC'),
+          bookingId: b.id,
+          date: state.hotel.businessDate,
+          type: 'Other',
+          description: 'Late checkout / policy extension fee',
+          amount: lateFee,
+          taxPct: b.taxPct,
+          sourceRef: `LATE-${b.id}`,
+        }
+      : null
+    const checkoutDiscRow: FolioCharge | null = extraDisc > 0
+      ? {
+          id: uid('FC'),
+          bookingId: b.id,
+          date: state.hotel.businessDate,
+          type: 'Discount',
+          description: 'Authorized checkout discount',
+          amount: -extraDisc,
+          taxPct: 0,
+          sourceRef: `DISC-OUT-${b.id}`,
+        }
+      : null
+
+    const newPayments = [
+      ...input.splits
+        .filter((s) => s.amount > 0)
+        .map((s) => ({
+          id: uid('PAY'),
+          txNumber: `TXN-${Math.floor(88500 + Math.random() * 9000)}`,
+          bookingId: b.id,
+          invoiceId: invoice.id,
+          customerName: b.customerName,
+          roomNumber: b.roomNumber,
+          amount: s.amount,
+          method: s.method,
+          txReference: s.reference || uid(s.method.slice(0, 3).toUpperCase()),
+          isAdvance: false,
+          verifiedOnline: s.method !== 'Cash',
+          status: 'Completed' as const,
+          receivedBy: currentUser?.name ?? 'Reception',
+          createdAt: checkOutStamp,
+        })),
+      ...(excessAdvance > 0
+        ? [
+            {
+              id: uid('PAY'),
+              txNumber: `RFD-${Math.floor(1000 + Math.random() * 8999)}`,
+              bookingId: b.id,
+              invoiceId: invoice.id,
+              customerName: b.customerName,
+              roomNumber: b.roomNumber,
+              amount: -excessAdvance,
+              method: input.refundExcessMethod ?? ('UPI' as PaymentMethod),
+              txReference: `EXCESS-${invNum}`,
+              isAdvance: false,
+              verifiedOnline: (input.refundExcessMethod ?? 'UPI') !== 'Cash',
+              status: 'Refunded' as const,
+              receivedBy: currentUser?.name ?? 'Reception',
+              createdAt: checkOutStamp,
+              remarks: 'Excess advance deposit refunded at checkout',
+            },
+          ]
+        : []),
+    ]
 
     setState((prev) => ({
       ...prev,
@@ -1128,7 +1620,12 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
           ? { ...r, occupancyStatus: 'Available', housekeepingStatus: 'Dirty', activeBookingId: undefined, activeCustomerId: undefined }
           : r,
       ),
-      registerEntries: prev.registerEntries.map((re) => (re.bookingId === b.id ? { ...re, actualCheckOutDateTime: `${prev.hotel.businessDate} ${nowStamp()}` } : re)),
+      registerEntries: prev.registerEntries.map((re) => (re.bookingId === b.id ? { ...re, actualCheckOutDateTime: checkOutStamp } : re)),
+      folioCharges: [
+        ...prev.folioCharges,
+        ...(lateChargeRow && !prev.folioCharges.some((fc) => fc.sourceRef === lateChargeRow.sourceRef) ? [lateChargeRow] : []),
+        ...(checkoutDiscRow && !prev.folioCharges.some((fc) => fc.sourceRef === checkoutDiscRow.sourceRef) ? [checkoutDiscRow] : []),
+      ],
       wifiCredentials: prev.hotel.wifiAutoRevokeOnCheckout
         ? prev.wifiCredentials.map((w) => (w.bookingId === b.id && w.status === 'Active' ? { ...w, status: 'Expired' } : w))
         : prev.wifiCredentials,
@@ -1142,6 +1639,25 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
     }))
     notify('ok', `Check-out complete · ${invNum}`, `Room ${b.roomNumber} marked Dirty for housekeeping.`)
     return { ok: true, invoice }
+  }
+
+  const reprintInvoice = (invoiceId: string): Invoice | null => {
+    const existing = state.invoices.find((i) => i.id === invoiceId)
+    if (!existing) return null
+    const stamp = `${state.hotel.businessDate} ${nowStamp()}`
+    const updated: Invoice = {
+      ...existing,
+      reprintCount: (existing.reprintCount ?? 0) + 1,
+      lastReprintedAt: stamp,
+      reprintHistory: [...(existing.reprintHistory ?? []), { reprintedAt: stamp, reprintedBy: currentUser?.name ?? 'Staff' }],
+    }
+    setState((prev) => ({
+      ...prev,
+      invoices: prev.invoices.map((i) => (i.id === invoiceId ? updated : i)),
+      auditLogs: pushAudit(prev, 'INVOICE_REPRINTED', 'Billing', existing.invoiceNumber, `Reprinted duplicate copy #${updated.reprintCount} (zero duplicate ledger posting)`),
+    }))
+    notify('info', `Reprint #${updated.reprintCount} · ${existing.invoiceNumber}`, 'Original totals & billing preserved.')
+    return updated
   }
 
   // ---------------- Canteen & KOT ----------------
@@ -1312,6 +1828,8 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
 
   const collectPayment: PmsContextValue['collectPayment'] = (input) => {
     if (state.offlineMode) return { ok: false, error: 'Offline mode: payment collection blocked.' }
+    if (state.hotel.dayClosed) return { ok: false, error: 'Business date is locked. Reopen or advance business date first.' }
+    if (currentRole && !canPerformAction(currentRole, 'add')) return { ok: false, error: 'Not authorized to record payments.' }
     if (input.amount <= 0) return { ok: false, error: 'Amount must be greater than zero.' }
     if (state.payments.some((p) => p.txReference && p.txReference === input.txReference && p.amount === input.amount)) {
       return { ok: false, error: 'Duplicate transaction reference detected (idempotency guard).' }
@@ -1328,6 +1846,9 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
     setState((prev) => ({
       ...prev,
       payments: [pay, ...prev.payments],
+      bookings: input.bookingId && input.isAdvance
+        ? prev.bookings.map((b) => (b.id === input.bookingId ? { ...b, advancePaid: b.advancePaid + input.amount } : b))
+        : prev.bookings,
       invoices: input.invoiceId
         ? prev.invoices.map((inv) => {
             if (inv.id !== input.invoiceId) return inv
@@ -1486,6 +2007,86 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
     return true
   }
 
+  const advanceBusinessDate = () => {
+    if (currentRole && !canPerformAction(currentRole, 'approve')) {
+      return { ok: false, error: 'Night audit & date rollover requires Manager, Accountant or Owner approval.' }
+    }
+    if (!state.hotel.dayClosed) {
+      return { ok: false, error: 'Execute Daily Closing for the current business date before advancing to next business day.' }
+    }
+    const currentDt = new Date(`${state.hotel.businessDate}T12:00:00`)
+    currentDt.setDate(currentDt.getDate() + 1)
+    const nextDate = currentDt.toISOString().slice(0, 10)
+    const nextLabel = currentDt.toLocaleDateString('en-US', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' })
+    const latestClose = state.closings.find((c) => c.businessDate === state.hotel.businessDate)
+    const nextOpeningCash = latestClose ? latestClose.actualClosingCash : state.hotel.openingCashBalance
+
+    setState((prev) => ({
+      ...prev,
+      hotel: {
+        ...prev.hotel,
+        businessDate: nextDate,
+        businessDateLabel: nextLabel,
+        dayClosed: false,
+        openingCashBalance: nextOpeningCash,
+        lastNightAuditDate: prev.hotel.businessDate,
+      },
+      auditLogs: pushAudit(
+        prev,
+        'NIGHT_AUDIT_DATE_ROLLED',
+        'Finance',
+        nextDate,
+        `Rolled business date from ${prev.hotel.businessDate} → ${nextDate} (Opening cash ₹${nextOpeningCash}; 0 duplicate room charges)`,
+        'critical',
+      ),
+    }))
+    notify('ok', `Business date advanced to ${nextLabel}`, `Opening cash carried forward: ₹${nextOpeningCash}`)
+    return { ok: true }
+  }
+
+  const createFinancialYear = (label: string, startDate: string, endDate: string) => {
+    if (currentRole && !canPerformAction(currentRole, 'approve')) {
+      notify('err', 'Permission denied', 'Financial Year management requires Owner, Manager or Accountant permission.')
+      return false
+    }
+    const fy: FinancialYearRecord = { id: uid('FY'), label: label.trim(), startDate, endDate, status: 'Active' }
+    setState((prev) => ({
+      ...prev,
+      hotel: { ...prev.hotel, activeFinancialYear: fy.label, financialYears: [fy, ...prev.hotel.financialYears] },
+      auditLogs: pushAudit(prev, 'FINANCIAL_YEAR_CREATED', 'Administration', fy.label, `${startDate} → ${endDate}`, 'warn'),
+    }))
+    notify('ok', `Financial Year ${fy.label} activated`)
+    return true
+  }
+
+  const closeFinancialYear = (fyId: string) => {
+    if (currentRole?.id !== 'role-owner' && currentRole?.id !== 'role-accountant') {
+      notify('err', 'Authorization required', 'Closing a Financial Year requires Owner or Accountant approval.')
+      return false
+    }
+    setState((prev) => {
+      const target = prev.hotel.financialYears.find((f) => f.id === fyId)
+      if (!target) return prev
+      return {
+        ...prev,
+        hotel: {
+          ...prev.hotel,
+          financialYears: prev.hotel.financialYears.map((f) =>
+            f.id === fyId ? { ...f, status: 'Closed', closedAt: `${prev.hotel.businessDate} ${nowStamp()}`, closedBy: currentUser?.name ?? 'Owner' } : f,
+          ),
+        },
+        auditLogs: pushAudit(prev, 'FINANCIAL_YEAR_CLOSED', 'Finance', target.label, 'Financial year locked against backdated edits', 'critical'),
+      }
+    })
+    notify('warn', 'Financial Year locked')
+    return true
+  }
+
+  const switchFinancialYear = (label: string) => {
+    setState((prev) => ({ ...prev, hotel: { ...prev.hotel, activeFinancialYear: label } }))
+    notify('info', `Switched active FY view to ${label}`)
+  }
+
   // ---------------- Admin ----------------
 
   const saveRole = (role: RoleDefinition) => {
@@ -1554,6 +2155,12 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
         toasts,
         dismissToast,
         notify,
+        pendingConfirm,
+        confirmAction,
+        closeConfirm,
+        resultPopup,
+        showResultPopup,
+        closeResultPopup,
         resetDemoData,
         toggleOfflineMode,
         login,
@@ -1576,13 +2183,17 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
         regenerateWifiCredential,
         revokeWifiCredential,
         getBookingFinancials,
+        getCheckoutAssessment,
         createBooking,
         updateBookingStatus,
         executeGuidedCheckIn,
+        updateStayGuests,
         extendStay,
         changeRoom,
         addFolioCharge,
+        addServiceEntry,
         executeCheckOut,
+        reprintInvoice,
         saveMenuItem,
         toggleMenuAvailability,
         createKotOrder,
@@ -1597,6 +2208,10 @@ export function PmsProvider({ children }: { children: React.ReactNode }) {
         decideExpense,
         executeDailyClosing,
         reopenBusinessDate,
+        advanceBusinessDate,
+        createFinancialYear,
+        closeFinancialYear,
+        switchFinancialYear,
         saveRole,
         saveUser,
         toggleUserStatus,

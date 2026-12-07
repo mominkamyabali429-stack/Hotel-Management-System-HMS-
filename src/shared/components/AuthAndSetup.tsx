@@ -99,7 +99,7 @@ export function AuthScreen() {
         <div className="flex flex-col justify-between border-b border-line bg-surface p-6 sm:p-10 lg:border-b-0 lg:border-r">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2.5">
-              <span className="grid size-9 place-items-center rounded-[8px] bg-brand text-[14px] font-semibold text-white">
+              <span className="grid size-9 place-items-center rounded-[10px] bg-midnight text-[14px] font-bold text-brass">
                 {state.hotel.logoText || 'MR'}
               </span>
               <div>
@@ -261,11 +261,12 @@ export function AuthScreen() {
           </div>
         </div>
 
-        {/* Right: 7 Default Roles Quick Switcher */}
-        <div className="flex flex-col justify-center p-6 sm:p-10">
+        {/* Right: 7 Default Roles Quick Switcher (Midnight #0F1E33 editorial panel) */}
+        <div className="flex flex-col justify-center bg-midnight p-6 text-white sm:p-10">
           <div className="mb-5">
-            <h2 className="text-[18px] font-semibold text-ink">Role-Based Workspace Access</h2>
-            <p className="mt-1 text-[13px] text-ink-2">Select any staff role below to verify role-scoped menus, permissions, and data privacy.</p>
+            <span className="text-[11px] font-semibold uppercase tracking-widest text-brass">Boutique Hospitality Platform</span>
+            <h2 className="mt-1 text-[20px] font-bold text-white">Role-Based Workspace Access</h2>
+            <p className="mt-1 text-[13px] text-white/70">Each staff role opens strictly its own authorized screens, controls, and confirmation dialogs.</p>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
@@ -278,34 +279,34 @@ export function AuthScreen() {
                   key={u.id}
                   onClick={() => quickLogin(u.id, false)}
                   className={cx(
-                    'flex items-start gap-3 rounded-[12px] border p-3.5 text-left transition-colors',
-                    inactive ? 'border-err/30 bg-err-bg/40 hover:border-err' : 'border-line bg-surface hover:border-brand/50 hover:bg-brand-light/40',
+                    'flex items-start gap-3 rounded-[12px] border p-3.5 text-left transition-all',
+                    inactive ? 'border-err/40 bg-err/15 hover:border-err' : 'border-white/15 bg-white/5 hover:border-brass/70 hover:bg-white/10',
                   )}
                 >
-                  <span className={cx('grid size-10 shrink-0 place-items-center rounded-[8px]', inactive ? 'bg-err-bg text-err' : 'bg-brand-light text-brand')}>
+                  <span className={cx('grid size-10 shrink-0 place-items-center rounded-[10px]', inactive ? 'bg-err/25 text-err' : 'bg-brand text-brass')}>
                     <Icon className="size-5" strokeWidth={1.85} />
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1.5">
-                      <span className="truncate text-[13px] font-semibold text-ink">{role?.name ?? 'Staff'}</span>
+                      <span className="truncate text-[13px] font-semibold text-white">{role?.name ?? 'Staff'}</span>
                       {inactive ? (
                         <StatusBadge tone="err">Inactive</StatusBadge>
                       ) : u.otpRequired ? (
-                        <span className="rounded bg-canvas px-1.5 py-0.5 text-[10px] font-medium text-ink-2">OTP</span>
+                        <span className="rounded bg-brass/25 px-1.5 py-0.5 text-[10px] font-semibold text-brass">OTP</span>
                       ) : null}
                     </div>
-                    <div className="truncate text-[12px] font-medium text-ink-2">{u.name}</div>
-                    <div className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-ink-3">{role?.description}</div>
+                    <div className="truncate text-[12px] font-medium text-white/85">{u.name}</div>
+                    <div className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-white/60">{role?.description}</div>
                   </div>
                 </button>
               )
             })}
           </div>
 
-          <div className="mt-5 flex items-center gap-3 rounded-[12px] border border-line bg-surface p-3.5 text-[12px] text-ink-2">
-            <Building2 className="size-4 shrink-0 text-brand" />
+          <div className="mt-5 flex items-center gap-3 rounded-[12px] border border-white/15 bg-white/5 p-3.5 text-[12px] text-white/80">
+            <Building2 className="size-4 shrink-0 text-brass" />
             <span>
-              <strong className="text-ink">{state.hotel.hotelName}</strong> ({state.hotel.city}) · {state.rooms.length} rooms · {state.categories.length} categories · Business date {state.hotel.businessDate}
+              <strong className="text-white">{state.hotel.hotelName}</strong> ({state.hotel.city}) · {state.rooms.length} rooms · Business date {state.hotel.businessDate} · {state.hotel.activeFinancialYear}
             </span>
           </div>
         </div>

@@ -110,11 +110,8 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
     isDefault: true,
     mfaRequired: false,
     allowedScreens: [
-      'dashboard',
       'room_board', 'reservations', 'customer_register', 'checkin', 'inhouse', 'checkout',
-      'new_order', 'active_orders',
-      'billing_invoices', 'payments', 'outstanding',
-      'company_profiles', 'wifi_settings',
+      'billing_invoices', 'payments', 'company_profiles', 'wifi_settings',
     ],
     actions: ['view', 'add', 'edit', 'cancel', 'print'],
   },
@@ -125,7 +122,7 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
     isDefault: true,
     mfaRequired: false,
     allowedScreens: [
-      'new_order', 'active_orders', 'kitchen_kot', 'menu_management', 'order_history', 'billing_invoices',
+      'new_order', 'active_orders', 'kitchen_kot', 'menu_management', 'order_history',
     ],
     actions: ['view', 'add', 'edit', 'print'],
   },
@@ -147,7 +144,7 @@ export const DEFAULT_ROLES: RoleDefinition[] = [
     allowedScreens: [
       'dashboard',
       'billing_invoices', 'payments', 'income', 'expenses', 'outstanding', 'daily_closing',
-      'daily_report', 'monthly_report', 'room_report', 'canteen_report', 'payment_report', 'income_expense_report',
+      'daily_report', 'monthly_report', 'payment_report', 'income_expense_report',
       'company_profiles', 'audit_history',
     ],
     actions: ['view', 'add', 'edit', 'approve', 'refund', 'print', 'export'],

@@ -8,41 +8,45 @@
 @theme {
   --font-sans: 'Plus Jakarta Sans', 'Inter', ui-sans-serif, system-ui, sans-serif;
 
-  /* CkliQ-inspired Royal Indigo / Violet + Crisp Neutral Palette */
-  --color-brand: #6c5ce7;
-  --color-brand-hover: #5b4bd5;
-  --color-brand-deep: #4c3ec2;
-  --color-brand-light: #f3f1fe;
-  --color-brand-subtle: #f3f1fe;
-  --color-brand-line: #e4dffe;
+  /* Midnight, Cobalt, Antique Brass, Parchment & Porcelain Boutique Hospitality Palette */
+  --color-midnight: #0f1e33;
+  --color-brand: #2e4a67;
+  --color-brand-hover: #0f1e33;
+  --color-brand-deep: #0f1e33;
+  --color-brand-light: #edf1f6;
+  --color-brand-subtle: #edf1f6;
+  --color-brand-line: #c9d5e2;
+  --color-brass: #b8945b;
+  --color-brass-bg: #f7f1e3;
+  --color-parchment: #d8cebe;
 
-  --color-canvas: #f6f7fb;
+  --color-canvas: #f4f0e8;
   --color-surface: #ffffff;
-  --color-ink: #111827;
-  --color-ink-2: #4b5563;
-  --color-ink-3: #9ca3af;
-  --color-line: #e5e7eb;
-  --color-line-soft: #f1f3f7;
+  --color-ink: #0f1e33;
+  --color-ink-2: #3b4b5e;
+  --color-ink-3: #6c7a89;
+  --color-line: #d8cebe;
+  --color-line-soft: #eae3d6;
 
-  --color-ok: #10b981;
-  --color-ok-bg: #ecfdf5;
-  --color-warn: #d97706;
-  --color-warn-bg: #fffbeb;
-  --color-err: #ef4444;
-  --color-err-bg: #fef2f2;
-  --color-info: #6c5ce7;
-  --color-info-bg: #f3f1fe;
-  --color-resv: #6c5ce7;
-  --color-resv-bg: #f3f1fe;
-  --color-neutral: #64748b;
-  --color-neutral-bg: #f1f5f9;
+  --color-ok: #1f6f50;
+  --color-ok-bg: #eaf5ef;
+  --color-warn: #a66c1f;
+  --color-warn-bg: #faf1df;
+  --color-err: #b43c3c;
+  --color-err-bg: #fcedec;
+  --color-info: #2e4a67;
+  --color-info-bg: #edf1f6;
+  --color-resv: #987338;
+  --color-resv-bg: #f7f1e3;
+  --color-neutral: #5c6b7a;
+  --color-neutral-bg: #ece8df;
 
   --radius-control: 10px;
   --radius-panel: 16px;
 
-  --shadow-card: 0 1px 2px rgb(17 24 39 / 0.03), 0 4px 12px -4px rgb(17 24 39 / 0.04);
-  --shadow-brand: 0 8px 20px -6px rgb(108 92 231 / 0.45);
-  --shadow-overlay: 0 20px 44px -12px rgb(17 24 39 / 0.16), 0 4px 12px rgb(17 24 39 / 0.05);
+  --shadow-card: 0 1px 2px rgb(15 30 51 / 0.04), 0 6px 18px -6px rgb(15 30 51 / 0.06);
+  --shadow-brand: 0 8px 20px -6px rgb(15 30 51 / 0.35);
+  --shadow-overlay: 0 20px 44px -12px rgb(15 30 51 / 0.22), 0 4px 12px rgb(15 30 51 / 0.08);
   --ease-out-strong: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
@@ -129,4 +133,45 @@ body {
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
   }
+}
+
+/* Unified Modern Enterprise Hospitality Table Styling */
+.hms-table table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.hms-table table thead tr {
+  background-color: #f8f5ee;
+}
+
+.hms-table table thead th {
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #4c5d70;
+  border-bottom: 1px solid #d8cebe;
+  padding-top: 0.85rem;
+  padding-bottom: 0.85rem;
+  white-space: nowrap;
+}
+
+.hms-table table tbody td {
+  padding-top: 0.9rem;
+  padding-bottom: 0.9rem;
+  vertical-align: middle;
+  border-bottom: 1px solid #efe9dc;
+}
+
+.hms-table table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.hms-table table tbody tr {
+  transition: background-color 140ms ease;
+}
+
+.hms-table table tbody tr:hover {
+  background-color: #f6f8fb;
 }

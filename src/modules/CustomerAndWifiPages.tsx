@@ -3,17 +3,17 @@ import {
   BookUser, Search, Plus, Eye, EyeOff, Wifi, RefreshCw, Ban, Copy, Share2,
   UserCheck, FileText, Building2, AlertCircle, CheckCircle2,
 } from 'lucide-react'
-import { usePms } from '../shared/state/PmsContext'
+import { usePms, validateGstin, validateIdDocument } from '../shared/state/PmsContext'
 import { canPerformAction, maskIdProof } from '../shared/lib/permissions'
 import {
-  ContentCard, Drawer, EmptyState, Modal, PageContainer, PageHeader,
+  ContentCard, Drawer, EmptyState, FormSection, Modal, PageContainer, PageHeader,
   StatusBadge, TableContainer,
 } from '../shared/components/LayoutKit'
 import { cx, inr } from '../shared/lib/format'
 import type { CustomerProfile, IdProofType } from '../types/pms'
 
 export function CustomerRegisterPage({ onNavigate }: { onNavigate: (k: string) => void }) {
-  const { state, currentRole, saveCustomer, notify } = usePms()
+  const { state, currentRole, saveCustomer, confirmAction, showResultPopup, notify } = usePms()
   const [tab, setTab] = useState<'ledger' | 'directory'>('ledger')
   const [q, setQ] = useState('')
   const [selectedCustId, setSelectedCustId] = useState<string | null>(null)
@@ -24,13 +24,13 @@ export function CustomerRegisterPage({ onNavigate }: { onNavigate: (k: string) =
   const [addOpen, setAddOpen] = useState(false)
   const [name, setName] = useState('')
   const [mobile, setMobile] = useState('')
-  const [altMobile, setAltMobile] = useState('')
+  const [phoneNum, setPhoneNum] = useState('')
   const [email, setEmail] = useState('')
   const [address, setAddress] = useState('')
   const [city, setCity] = useState('')
   const [stateName, setStateName] = useState('')
   const [nationality, setNationality] = useState('Indian')
-  const [idType, setIdType] = useState<IdProofType>('Aadhaar')
+  const [idType, setIdType] = useState<IdProofType>('Aadhaar Card')
   const [idNumber, setIdNumber] = useState('')
   const [idFile, setIdFile] = useState('')
   const [vehicle, setVehicle] = useState('')
@@ -39,6 +39,7 @@ export function CustomerRegisterPage({ onNavigate }: { onNavigate: (k: string) =
   const [companyName, setCompanyName] = useState('')
   const [gstin, setGstin] = useState('')
   const [remarks, setRemarks] = useState('')
+  const [formError, setFormError] = useState('')
 
   const canRevealId = currentRole ? canPerformAction(currentRole, 'view') && !['role-kitchen', 'role-housekeeping', 'role-canteen'].includes(currentRole.id) : false
 
@@ -65,30 +66,49 @@ export function CustomerRegisterPage({ onNavigate }: { onNavigate: (k: string) =
 
   const handleSaveNewCustomer = (e: React.FormEvent) => {
     e.preventDefault()
+    setFormError('')
+    const idErr = validateIdDocument(idType, idNumber)
+    if (idErr) { setFormError(idErr); return }
+    const gstErr = gstin.trim() ? validateGstin(gstin) : null
+    if (gstErr) { setFormError(gstErr); return }
     const comp = companyId ? state.companies.find((c) => c.id === companyId) : undefined
-    const created = saveCustomer({
-      name: name.trim(),
-      mobile: mobile.trim(),
-      alternateMobile: altMobile.trim() || undefined,
-      email: email.trim() || `${name.toLowerCase().replace(/[^a-z]/g, '.')}@guest.in`,
-      address: address.trim(),
-      city: city.trim(),
-      state: stateName.trim(),
-      nationality: nationality.trim(),
-      idProofType: idType,
-      idProofNumber: idNumber.trim(),
-      idProofAttachment: idFile || undefined,
-      idVerified: !!idNumber.trim(),
-      vehicleNumber: vehicle.trim() || undefined,
-      purposeOfVisit: purpose,
-      companyId: companyId || undefined,
-      companyName: companyName.trim() || comp?.name || undefined,
-      gstin: gstin.trim().toUpperCase() || comp?.gstin || undefined,
-      remarks: remarks.trim() || undefined,
+
+    confirmAction({
+      title: 'Confirm Customer Registration?',
+      message: `Register ${name.trim()} (${mobile.trim()}) with ${idType} (${maskIdProof(idNumber.trim())})?`,
+      details: [
+        { label: 'Location', value: `${city.trim()}, ${stateName.trim()}` },
+        { label: 'Company / GST', value: companyName.trim() || comp?.name ? `${companyName.trim() || comp?.name} ${gstin.trim() ? `(${gstin.trim().toUpperCase()})` : ''}` : 'Individual (No GST)' },
+      ],
+      confirmLabel: 'Confirm & Save Profile',
+      onConfirm: () => {
+        const created = saveCustomer({
+          name: name.trim(),
+          mobile: mobile.trim(),
+          phoneNumber: phoneNum.trim() || undefined,
+          email: email.trim() || `${name.toLowerCase().replace(/[^a-z]/g, '.')}@guest.in`,
+          address: address.trim(),
+          city: city.trim(),
+          state: stateName.trim(),
+          nationality: nationality.trim(),
+          idProofType: idType,
+          idProofNumber: idNumber.trim(),
+          idProofAttachment: idFile || undefined,
+          idVerified: true,
+          vehicleNumber: vehicle.trim() || undefined,
+          purposeOfVisit: purpose,
+          companyId: companyId || undefined,
+          companyName: companyName.trim() || comp?.name || undefined,
+          gstin: gstin.trim().toUpperCase() || comp?.gstin || undefined,
+          remarks: remarks.trim() || undefined,
+        })
+        setAddOpen(false)
+        setName(''); setMobile(''); setPhoneNum(''); setAddress(''); setCity(''); setStateName('')
+        setIdNumber(''); setIdFile(''); setRemarks(''); setCompanyId(''); setCompanyName(''); setGstin('')
+        setSelectedCustId(created.id)
+        showResultPopup({ title: 'Customer Registered', message: `${created.name} registered successfully.`, details: [{ label: 'Registration #', value: created.regNumber }] })
+      },
     })
-    setAddOpen(false)
-    setName(''); setMobile(''); setIdNumber(''); setRemarks(''); setCompanyName(''); setGstin('')
-    setSelectedCustId(created.id)
   }
 
   return (
@@ -236,9 +256,10 @@ export function CustomerRegisterPage({ onNavigate }: { onNavigate: (k: string) =
 
               {profileTab === 'personal' && (
                 <dl className="divide-y divide-line-soft text-[13px]">
-                  <div className="flex justify-between py-2"><dt className="text-ink-3">Mobile</dt><dd className="num font-medium">{selectedCustomer.mobile}</dd></div>
+                  <div className="flex justify-between py-2"><dt className="text-ink-3">Mobile Number</dt><dd className="num font-medium">{selectedCustomer.mobile}</dd></div>
+                  <div className="flex justify-between py-2"><dt className="text-ink-3">Phone Number</dt><dd className="num">{selectedCustomer.phoneNumber ?? selectedCustomer.alternateMobile ?? '—'}</dd></div>
                   <div className="flex justify-between py-2"><dt className="text-ink-3">Email</dt><dd>{selectedCustomer.email}</dd></div>
-                  <div className="flex justify-between py-2"><dt className="text-ink-3">Address</dt><dd className="text-right">{selectedCustomer.address}, {selectedCustomer.city} {selectedCustomer.state}</dd></div>
+                  <div className="flex justify-between py-2"><dt className="text-ink-3">Address</dt><dd className="text-right">{selectedCustomer.address}, {selectedCustomer.city}, {selectedCustomer.state}</dd></div>
                   <div className="flex justify-between py-2"><dt className="text-ink-3">Nationality</dt><dd>{selectedCustomer.nationality}</dd></div>
                   <div className="flex justify-between py-2"><dt className="text-ink-3">Vehicle</dt><dd className="num">{selectedCustomer.vehicleNumber ?? '—'}</dd></div>
                   <div className="flex justify-between py-2"><dt className="text-ink-3">Purpose</dt><dd>{selectedCustomer.purposeOfVisit}</dd></div>
@@ -307,73 +328,113 @@ export function CustomerRegisterPage({ onNavigate }: { onNavigate: (k: string) =
         })()}
       </Drawer>
 
-      {/* Manual Customer Registration Modal with Duplicate-Mobile Check (Non-Auto-Merge) */}
-      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Manual Customer Registration" subtitle="Entering an existing mobile lists matching profiles without auto-merging.">
-        <form onSubmit={handleSaveNewCustomer} className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div><label className="text-[12px] font-medium text-ink-2">Mobile Number *</label><input required value={mobile} onChange={(e) => setMobile(e.target.value)} placeholder="+91 98230 11223" className="num mt-1 h-10 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
-            <div><label className="text-[12px] font-medium text-ink-2">Customer Full Name *</label><input required value={name} onChange={(e) => setName(e.target.value)} className="mt-1 h-10 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
-          </div>
-
-          {mobileMatches.length > 0 && (
-            <div className="rounded-[8px] border border-warn/40 bg-warn-bg p-3 text-[12px]">
-              <div className="flex items-center gap-1.5 font-semibold text-warn"><AlertCircle className="size-4" /> Existing profile(s) share this mobile number:</div>
-              <div className="mt-2 space-y-1.5">
-                {mobileMatches.map((m) => (
-                  <div key={m.id} className="flex items-center justify-between rounded bg-surface px-2.5 py-1.5">
-                    <span><strong>{m.name}</strong> ({m.regNumber}) · {m.city}</span>
-                    <button
-                      type="button"
-                      onClick={() => { setAddOpen(false); setSelectedCustId(m.id); notify('info', `Selected existing profile: ${m.name}`) }}
-                      className="font-semibold text-brand hover:underline"
-                    >
-                      Select Existing
-                    </button>
-                  </div>
-                ))}
-              </div>
-              <div className="mt-1.5 text-ink-2">Or continue submitting below to create a separate customer profile with this shared mobile.</div>
-            </div>
+      {/* Manual Customer Registration Modal — Organized FormSections + Mobile Search + Optional GST */}
+      <Modal open={addOpen} onClose={() => setAddOpen(false)} title="Manual Customer Registration" subtitle="Consistent 2-column guest registration · mobile lookup without auto-merging" maxWidth="max-w-2xl">
+        <form onSubmit={handleSaveNewCustomer} className="space-y-6">
+          {formError && (
+            <div className="rounded-[8px] border border-err/30 bg-err-bg p-3 text-[13px] font-medium text-err">{formError}</div>
           )}
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <input value={altMobile} onChange={(e) => setAltMobile(e.target.value)} placeholder="Alternate mobile" className="num h-10 rounded-[8px] border border-line bg-canvas px-3 text-[13px]" />
-            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" className="h-10 rounded-[8px] border border-line bg-canvas px-3 text-[13px]" />
-            <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Address" className="h-10 rounded-[8px] border border-line bg-canvas px-3 text-[13px]" />
-            <div className="grid grid-cols-2 gap-2">
-              <input value={city} onChange={(e) => setCity(e.target.value)} placeholder="City" className="h-10 rounded-[8px] border border-line bg-canvas px-3 text-[13px]" />
-              <input value={stateName} onChange={(e) => setStateName(e.target.value)} placeholder="State" className="h-10 rounded-[8px] border border-line bg-canvas px-3 text-[13px]" />
+          <FormSection title="1. Personal Information" description="Mobile Number and Phone Number are stored as separate contact fields">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div><label className="text-[12px] font-medium text-ink-2">Customer Full Name *</label><input required value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Aarav Mehta" className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+              <div><label className="text-[12px] font-medium text-ink-2">Mobile Number *</label><input required value={mobile} onChange={(e) => setMobile(e.target.value)} placeholder="+91 98230 11223" className="num mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+              <div><label className="text-[12px] font-medium text-ink-2">Phone Number (Optional)</label><input value={phoneNum} onChange={(e) => setPhoneNum(e.target.value)} placeholder="Landline / Alt Phone (Optional)" className="num mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+              <div><label className="text-[12px] font-medium text-ink-2">Email (Optional)</label><input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="guest@example.com" className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+              <div className="sm:col-span-2"><label className="text-[12px] font-medium text-ink-2">Address *</label><input required value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Street, Area, Landmark *" className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+              <div><label className="text-[12px] font-medium text-ink-2">City *</label><input required value={city} onChange={(e) => setCity(e.target.value)} placeholder="City *" className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+              <div><label className="text-[12px] font-medium text-ink-2">State *</label><input required value={stateName} onChange={(e) => setStateName(e.target.value)} placeholder="State *" className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+              <div><label className="text-[12px] font-medium text-ink-2">Vehicle Number</label><input value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="e.g. MH 12 AB 4820" className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+              <div>
+                <label className="text-[12px] font-medium text-ink-2">Purpose of Visit</label>
+                <select value={purpose} onChange={(e) => setPurpose(e.target.value as any)} className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-2.5 text-[13px]">
+                  <option value="Business">Business</option><option value="Leisure">Leisure</option><option value="Family Event">Family Event</option><option value="Transit">Transit</option><option value="Other">Other</option>
+                </select>
+              </div>
             </div>
-            <select value={idType} onChange={(e) => setIdType(e.target.value as IdProofType)} className="h-10 rounded-[8px] border border-line bg-canvas px-2.5 text-[13px]">
-              <option value="Aadhaar">Aadhaar</option><option value="Passport">Passport</option><option value="Driving Licence">Driving Licence</option><option value="Voter ID">Voter ID</option>
-            </select>
-            <input required value={idNumber} onChange={(e) => setIdNumber(e.target.value)} placeholder="ID Proof Number *" className="h-10 rounded-[8px] border border-line bg-canvas px-3 text-[13px]" />
-            <input value={idFile} onChange={(e) => setIdFile(e.target.value)} placeholder="ID Scan / Filename (optional)" className="h-10 rounded-[8px] border border-line bg-canvas px-3 text-[13px]" />
-            <input value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="Vehicle Number" className="h-10 rounded-[8px] border border-line bg-canvas px-3 text-[13px]" />
-            <select value={purpose} onChange={(e) => setPurpose(e.target.value as any)} className="h-10 rounded-[8px] border border-line bg-canvas px-2.5 text-[13px]">
-              <option value="Business">Business</option><option value="Leisure">Leisure</option><option value="Family Event">Family Event</option><option value="Transit">Transit</option>
-            </select>
-            <select value={companyId} onChange={(e) => {
-              const cid = e.target.value
-              setCompanyId(cid)
-              const c = state.companies.find((x) => x.id === cid)
-              if (c) { setCompanyName(c.name); setGstin(c.gstin) }
-            }} className="h-10 rounded-[8px] border border-line bg-canvas px-2.5 text-[13px]">
-              <option value="">Individual (GST Optional)</option>
-              {state.companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-          </div>
-          <div className="rounded-[10px] border border-dashed border-line bg-canvas/60 p-3 space-y-2.5">
-            <div className="text-[12px] font-semibold text-ink-2">Company &amp; GST Number (Optional)</div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Company Name (Optional)" className="h-10 rounded-[8px] border border-line bg-surface px-3 text-[13px]" />
-              <input value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="GSTIN e.g. 27AABCM4521K1Z8 (Optional)" className="num h-10 rounded-[8px] border border-line bg-surface px-3 text-[13px]" />
+
+            {mobileMatches.length > 0 && (
+              <div className="rounded-[12px] border border-warn/40 bg-warn-bg p-3.5 text-[12px]">
+                <div className="flex items-center gap-1.5 font-semibold text-warn"><AlertCircle className="size-4" /> Existing profile(s) matched by mobile number:</div>
+                <div className="mt-2 space-y-2">
+                  {mobileMatches.map((m) => {
+                    const prevStays = state.bookings.filter((b) => b.customerId === m.id)
+                    return (
+                      <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] bg-surface px-3 py-2">
+                        <div>
+                          <div><strong>{m.name}</strong> ({m.regNumber}) · {m.city}, {m.state}</div>
+                          <div className="text-[11px] text-ink-3">Stay history: {prevStays.length} stay(s) · {m.idProofType}</div>
+                        </div>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setName(m.name); setMobile(m.mobile); setPhoneNum(m.phoneNumber ?? ''); setAddress(m.address); setCity(m.city); setStateName(m.state)
+                              setIdType(m.idProofType === 'Aadhaar' ? 'Aadhaar Card' : m.idProofType); setIdNumber(m.idProofNumber)
+                              setCompanyId(m.companyId ?? ''); setCompanyName(m.companyName ?? ''); setGstin(m.gstin ?? '')
+                              notify('info', `Populated details from ${m.name}`)
+                            }}
+                            className="rounded-[6px] border border-brand px-2.5 py-1 text-[11.5px] font-semibold text-brand hover:bg-brand-light"
+                          >
+                            Auto-fill Form
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setAddOpen(false); setSelectedCustId(m.id); notify('info', `Selected existing profile: ${m.name}`) }}
+                            className="rounded-[6px] bg-brand px-2.5 py-1 text-[11.5px] font-semibold text-white"
+                          >
+                            Select Existing
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+                <div className="mt-1.5 text-ink-2">Or keep filling below to register a separate profile without merging.</div>
+              </div>
+            )}
+          </FormSection>
+
+          <FormSection title="2. Company Information (Optional)" description="Do not force company details — optional during registration and editable at checkout">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <label className="text-[12px] font-medium text-ink-2">Corporate Directory Account (Optional)</label>
+                <select value={companyId} onChange={(e) => {
+                  const cid = e.target.value
+                  setCompanyId(cid)
+                  const c = state.companies.find((x) => x.id === cid)
+                  if (c) { setCompanyName(c.name); setGstin(c.gstin) }
+                }} className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-2.5 text-[13px]">
+                  <option value="">Individual Guest (No Company Billing)</option>
+                  {state.companies.map((c) => <option key={c.id} value={c.id}>{c.name} ({c.gstin})</option>)}
+                </select>
+              </div>
+              <div><label className="text-[12px] font-medium text-ink-2">Company Name (Optional)</label><input value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Optional" className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+              <div><label className="text-[12px] font-medium text-ink-2">GST Number (Optional)</label><input value={gstin} onChange={(e) => setGstin(e.target.value.toUpperCase())} placeholder="e.g. 27AABCM4521K1Z8 (Optional)" className="num mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
             </div>
-          </div>
-          <input value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Remarks / Special instructions" className="h-10 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" />
-          <div className="flex justify-end gap-2">
+          </FormSection>
+
+          <FormSection title="3. Identity Verification" description="All government ID types accepted · Document number masked after saving">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label className="text-[12px] font-medium text-ink-2">ID Proof Type *</label>
+                <select value={idType} onChange={(e) => setIdType(e.target.value as IdProofType)} className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-2.5 text-[13px]">
+                  <option value="Aadhaar Card">Aadhaar Card</option>
+                  <option value="Driving Licence">Driving Licence</option>
+                  <option value="Voter ID">Voter ID</option>
+                  <option value="Passport">Passport</option>
+                  <option value="Other Accepted Government ID">Other Accepted Government ID</option>
+                </select>
+              </div>
+              <div><label className="text-[12px] font-medium text-ink-2">ID Proof Number *</label><input required value={idNumber} onChange={(e) => setIdNumber(e.target.value)} placeholder={idType === 'Aadhaar Card' ? '12-digit Aadhaar #' : `Enter ${idType} #`} className="num mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+              <div><label className="text-[12px] font-medium text-ink-2">ID Proof Attachment</label><input value={idFile} onChange={(e) => setIdFile(e.target.value)} placeholder="Document filename / scan tag" className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+              <div><label className="text-[12px] font-medium text-ink-2">Remarks</label><input value={remarks} onChange={(e) => setRemarks(e.target.value)} placeholder="Preferences / notes" className="mt-1 h-11 w-full rounded-[8px] border border-line bg-canvas px-3 text-[13px]" /></div>
+            </div>
+          </FormSection>
+
+          <div className="flex justify-end gap-2 border-t border-line-soft pt-3">
             <button type="button" onClick={() => setAddOpen(false)} className="h-10 rounded-[8px] border border-line px-4 text-[13px]">Cancel</button>
-            <button type="submit" className="h-10 rounded-[8px] bg-brand px-4 text-[13px] font-medium text-white">Save Customer Profile</button>
+            <button type="submit" className="h-10 rounded-[8px] bg-brand px-5 text-[13px] font-semibold text-white">Save Customer Profile</button>
           </div>
         </form>
       </Modal>

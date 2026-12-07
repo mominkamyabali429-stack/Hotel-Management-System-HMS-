@@ -60,12 +60,15 @@ export interface RoomCategory {
   code: string
   acType: AcType
   description: string
+  includedCapacity: number
+  maxPermittedCapacity: number
   maxAdults: number
   maxChildren: number
   baseRate: number
   hourlyRate?: number
   extraPersonCharge: number
   extraBedCharge: number
+  checkoutPolicy?: CheckoutPolicyMode
   taxPct: number
   amenities: string[]
   active: boolean
@@ -89,13 +92,31 @@ export interface Room {
   rateOverrideReason?: string
 }
 
-export type IdProofType = 'Aadhaar' | 'Passport' | 'Driving Licence' | 'Voter ID' | 'PAN Card'
+export type IdProofType =
+  | 'Aadhaar Card'
+  | 'Driving Licence'
+  | 'Voter ID'
+  | 'Passport'
+  | 'Other Accepted Government ID'
+  | 'Aadhaar'
+  | 'PAN Card'
+
+export interface AdditionalGuest {
+  id: string
+  name: string
+  guestType: 'Adult' | 'Child'
+  idProofType?: IdProofType
+  idProofNumber?: string
+  addedAt?: string
+  removedAt?: string
+}
 
 export interface CustomerProfile {
   id: string
   regNumber: string
   name: string
   mobile: string
+  phoneNumber?: string
   alternateMobile?: string
   email: string
   address: string
@@ -124,9 +145,13 @@ export interface CustomerRegisterEntry {
   roomCategoryName: string
   roomNumber: string
   roomRate: number
+  totalPersons?: number
+  extraPersons?: number
+  extraPersonChargeTotal?: number
   adults: number
   children: number
   additionalGuests?: string
+  additionalGuestList?: AdditionalGuest[]
   checkInDateTime: string
   expectedCheckOutDateTime: string
   actualCheckOutDateTime?: string
@@ -149,6 +174,8 @@ export interface CompanyProfile {
   email: string
   paymentTerms: 'Immediate' | 'Net 15' | 'Net 30'
   negotiatedDiscountPct: number
+  creditLimit?: number
+  negotiatedCategoryRates?: Record<string, number>
   active: boolean
 }
 
@@ -165,6 +192,18 @@ export interface WifiCredential {
   expiresAt: string
   status: 'Active' | 'Expired' | 'Revoked'
   mode: 'Manual Voucher' | 'Router Provisioned'
+}
+
+export type CheckoutPolicyMode = 'Fixed Daily' | '24-Hour Rolling' | 'Hourly Short-Stay'
+
+export interface FinancialYearRecord {
+  id: string
+  label: string
+  startDate: string
+  endDate: string
+  status: 'Active' | 'Closed'
+  closedAt?: string
+  closedBy?: string
 }
 
 export type BookingType = 'Advance' | 'Walk-in' | 'Group' | 'Company'
@@ -184,7 +223,14 @@ export interface Booking {
   arrivalTime: string
   departureDate: string
   departureTime: string
+  checkoutPolicy?: CheckoutPolicyMode
+  shortStayHours?: number
   nights: number
+  totalPersons?: number
+  extraPersons?: number
+  extraPersonRate?: number
+  extraPersonChargeTotal?: number
+  additionalGuestList?: AdditionalGuest[]
   adults: number
   children: number
   roomRate: number
@@ -279,7 +325,7 @@ export interface FolioCharge {
   sourceRef?: string // idempotency ref e.g. KOT id
 }
 
-export type BillingType = 'Individual Bill' | 'Company Bill' | 'Room Bill' | 'Canteen Bill' | 'Combined Bill'
+export type BillingType = 'Individual Bill' | 'Company Bill' | 'Room Bill' | 'Canteen Bill' | 'Combined Bill' | 'Split Guest & Company'
 
 export interface Invoice {
   id: string
@@ -288,11 +334,20 @@ export interface Invoice {
   orderId?: string
   billingType: BillingType
   isGstInvoice: boolean
+  regNumber?: string
   customerName: string
   customerMobile: string
+  customerAddress?: string
   roomNumber?: string
+  roomCategoryName?: string
+  checkInDateTime?: string
+  checkOutDateTime?: string
+  totalPersons?: number
+  extraPersons?: number
+  extraPersonTotal?: number
   companyId?: string
   companyName?: string
+  companyAddress?: string
   companyGstin?: string
   poReference?: string
   employeeName?: string
@@ -300,15 +355,22 @@ export interface Invoice {
   nights: number
   extraChargesTotal: number
   canteenTotal: number
+  itemizedCanteen?: { name: string; qty: number; amount: number }[]
   discountTotal: number
   taxableAmount: number
   taxAmount: number
   totalAmount: number
   advanceApplied: number
   paymentsApplied: number
+  paymentMethodSummary?: string
+  guestShareAmount?: number
+  companyShareAmount?: number
   balanceDue: number
   status: 'Draft' | 'Finalized' | 'Credit Approved' | 'Cancelled'
   creditNotes: { id: string; amount: number; reason: string; createdAt: string }[]
+  reprintCount?: number
+  lastReprintedAt?: string
+  reprintHistory?: { reprintedAt: string; reprintedBy: string }[]
   createdAt: string
 }
 
@@ -452,6 +514,11 @@ export interface HotelConfig {
   timezone: string
   checkInTime: string
   checkOutTime: string
+  checkoutPolicyMode: CheckoutPolicyMode
+  gracePeriodMinutes: number
+  lateCheckoutHourlyFee: number
+  lateCheckoutHalfDayThresholdHours: number
+  allowHourlyShortStay: boolean
   billingPolicy: 'Post Canteen to Room Folio' | 'Separate Canteen Settlement'
   invoicePrefix: string
   nextInvoiceSeq: number
@@ -461,7 +528,11 @@ export interface HotelConfig {
   openingCashBalance: number
   businessDate: string
   businessDateLabel: string
+  currentBusinessTime: string
   dayClosed: boolean
+  activeFinancialYear: string
+  financialYears: FinancialYearRecord[]
+  lastNightAuditDate?: string
   wifiSsid: string
   wifiIntegrationMode: 'Manual Voucher' | 'Router Provisioned'
   wifiAutoRevokeOnCheckout: boolean
